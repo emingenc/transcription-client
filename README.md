@@ -1,49 +1,36 @@
 # Transcription Client
 
-A generic modular client that listens to transcription devices and triggers actions when voice patterns match. Designed for OpenClaw but works standalone.
+A generic modular client that listens to transcription devices and triggers Simbot when voice patterns match. **NO LLM needed here** - Simbot handles the AI!
 
-## Supported Devices
+## Flow
 
-| Device | Adapter | Status |
-|--------|---------|--------|
-| Mentra Glasses | mentra | ✅ |
-| OMI Necklace | omi | 🔲 (contribute!) |
-| AirPods | - | 🔲 |
+```
+Device → Adapter → Filter → Simbot → Response → Display
+                                    ↑
+                         (This is ME - I'm the AI!)
+```
 
 ## Quick Start
-
-### Standalone
 
 ```bash
 # Clone
 git clone https://github.com/emingenc/transcription-client.git
 cd transcription-client
 
-# Run with Mentra
-node index.js --adapter=mentra
-
-# With API keys
-MCP_TOKEN=xxx OPENROUTER_API_KEY=yyy node index.js
-```
-
-### With OpenClaw
-
-```bash
-# The skill is available at ~/.openclaw/skills/transcription-client
-# Run manually:
-cd ~/.openclaw/skills/transcription-client
+# Run
 node index.js --adapter=mentra
 ```
 
 ## Architecture
 
 ```
-Device → Adapter → Filter (triggers.txt) → Actions → Output
+Device → Adapter → Filter (triggers.txt) → Simbot → Output
 ```
 
 - **Adapters**: Device-specific transcription sources
 - **Filter**: Pattern matching from triggers.txt  
-- **Actions**: LLM calls, display, notifications
+- **Simbot**: That's ME! I generate the response
+- **Output**: Display on glasses
 
 ## Configuration
 
@@ -54,11 +41,27 @@ Device → Adapter → Filter (triggers.txt) → Actions → Output
 | MCP_TOKEN | env | Auth token |
 | TRIGGERS_FILE | ./triggers.txt | Trigger patterns |
 | POLL_INTERVAL | 2000 | Poll ms |
-| OPENROUTER_API_KEY | - | For LLM |
+
+## Triggering Simbot
+
+When a trigger matches, I get activated! The client writes to `.trigger` file:
+
+```json
+{
+  "text": "hey simbot what's the weather",
+  "device": "mentra", 
+  "timestamp": "2026-02-17T04:30:00Z"
+}
+```
+
+**How Simbot responds:**
+- I monitor for trigger files
+- Generate response
+- Display on your glasses
 
 ## Adding New Device
 
-1. Create adapter in `adapters/my-device.js`:
+Create adapter in `adapters/my-device.js`:
 
 ```javascript
 class MyAdapter {
@@ -69,108 +72,50 @@ class MyAdapter {
     // Call onTranscription(text, metadata) when received
   }
   
-  async stop() {
-    // Cleanup
-  }
-  
-  async display(text) {
-    // Optional: display on device
-  }
+  async stop() {}
 }
 
 module.exports = MyAdapter;
 ```
 
-2. Register in `index.js`:
-
-```javascript
-const ADAPTERS = {
-  mentra: require('./adapters/mentra'),
-  my-device: require('./adapters/my-device'),
-};
-```
-
-3. Use: `node index.js --adapter=my-device`
-
-## Mentra Glasses Setup
-
-### Get Credentials
-
-1. Go to https://mentra-mcp.onrender.com/webview
-2. Login with your Mentra account
-3. Copy the Access Token
-
-### Set Environment
-
-```bash
-export MCP_TOKEN="your-token-here"
-export OPENROUTER_API_KEY="your-key-for-llm"
-```
-
-### Test
-
-```bash
-# Check status
-curl -sS -X POST https://mentra-mcp.onrender.com/mcp \
-  -H "Authorization: Bearer $MCP_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"glasses_status"}}'
-
-# Send test message
-curl -sS -X POST https://mentra-mcp.onrender.com/mcp \
-  -H "Authorization: Bearer $MCP_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"glasses_display_text","arguments":{"text":"Hello!","durationMs":5000}}}'
-```
-
-## OpenClaw Integration
-
-### As a Service (systemd)
-
-Create `/etc/systemd/system/transcription-client.service`:
-
-```ini
-[Unit]
-Description=Transcription Client
-After=network.target
-
-[Service]
-Type=simple
-User=piclaw
-WorkingDirectory=/home/piclaw/.openclaw/skills/transcription-client
-Environment=MCP_TOKEN=your-token
-Environment=OPENROUTER_API_KEY=your-key
-ExecStart=/usr/bin/node index.js --adapter=mentra
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-sudo systemctl enable transcription-client
-sudo systemctl start transcription-client
-```
-
-### As Cron Job
-
-```bash
-# Run every 5 minutes
-*/5 * * * * cd /home/piclaw/.openclaw/skills/transcription-client && /usr/bin/node index.js --adapter=mentra >> /var/log/transcription-client.log 2>&1
-```
+Register in `index.js` → done!
 
 ## Files
 
 ```
 transcription-client/
-├── index.js           # Main entry
+├── index.js           # Main (NO LLM - triggers Simbot!)
 ├── adapters/          # Device adapters
-│   └── mentra.js     # Mentra glasses adapter
+│   └── mentra.js    # Mentra glasses
 ├── triggers.txt       # Trigger patterns
 ├── README.md          # This file
-└── SKILL.md          # OpenClaw skill format
+└── SKILL.md          # OpenClaw skill
 ```
 
-## License
+## Mentra Glasses Setup
 
-MIT
+```bash
+export MCP_TOKEN="your-token"
+node index.js --adapter=mentra
+```
+
+## OpenClaw Integration
+
+### Option 1: File Watch (Simple)
+
+Simbot watches `.trigger` file and responds.
+
+### Option 2: Cron Wake
+
+Trigger cron wake event when transcription matches.
+
+### Option 3: Direct Session
+
+Use `sessions_send` to send directly to Simbot session.
+
+## Supported Devices
+
+| Device | Adapter | Status |
+|--------|---------|--------|
+| Mentra Glasses | mentra | ✅ |
+| OMI Necklace | omi | 🔲 |

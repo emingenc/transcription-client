@@ -1,7 +1,8 @@
 /**
  * Transcription Client - Modular Architecture
  * 
- * Supports multiple transcription sources via adapters
+ * Polls transcription devices, triggers Simbot when patterns match.
+ * NO LLM here - Simbot handles AI responses!
  * 
  * Usage:
  *   node index.js --adapter=mentra
@@ -10,6 +11,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 
 // Config
 const CONFIG = {
@@ -21,7 +23,6 @@ const CONFIG = {
 };
 
 // State
-let lastSeenTimestamp = null;
 let triggerPatterns = [];
 let currentAdapter = null;
 
@@ -39,7 +40,7 @@ function loadTriggers() {
       console.log(`[Transcription] Loaded ${triggerPatterns.length} triggers:`, triggerPatterns.join(', '));
     } else {
       console.log('[Transcription] No triggers.txt, using defaults');
-      triggerPatterns = ['simbot', 'hey simbot', 'what time', 'weather', '?'];
+      triggerPatterns = ['simbot', 'hey simbot', '?', 'what', 'how'];
     }
   } catch (e) {
     console.error('[Transcription] Error loading triggers:', e.message);
@@ -66,52 +67,36 @@ const ADAPTERS = {
 };
 
 // ==========================================
-// ACTIONS
+// SIMBOT TRIGGER (the key part!)
 // ==========================================
 
 /**
- * Display Action - show on glasses
+ * Trigger Simbot - send transcription to main agent
+ * 
+ * This is where WE (Simbot) get triggered!
+ * Options:
+ * 1. Write to a file that Simbot monitors
+ * 2. Call Simbot via sessions_send if available
+ * 3. Send to a webhook that Simbot listens to
  */
-async function displayAction(text) {
-  if (currentAdapter && currentAdapter.display) {
-    try {
-      await currentAdapter.display(text);
-      console.log('[Action:Display] Sent to device');
-    } catch (e) {
-      console.error('[Action:Display] Error:', e.message);
-    }
-  }
-}
-
-/**
- * LLM Action - call qwen
- */
-async function llmAction(prompt) {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    console.log('[Action:LLM] No OPENROUTER_API_KEY - skipping');
-    return 'Configure OPENROUTER_API_KEY for AI responses';
-  }
+async function triggerSimbot(text, metadata) {
+  console.log('[Trigger] Activating Simbot:', text.substring(0, 50));
   
-  try {
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'qwen/qwen-2.5-7b-instruct',
-        messages: [{ role: 'user', content: prompt }],
-        max_tokens: 100,
-      }),
-    });
-    const data = await response.json();
-    return data.choices?.[0]?.message?.content || 'No response';
-  } catch (e) {
-    console.error('[Action:LLM] Error:', e.message);
-    return 'Error getting response';
-  }
+  // For now: write to a trigger file
+  // Simbot can monitor this file
+  const triggerFile = path.join(__dirname, '.trigger');
+  
+  const payload = JSON.stringify({
+    text,
+    device: metadata.device,
+    timestamp: new Date().toISOString(),
+  });
+  
+  fs.writeFileSync(triggerFile, payload);
+  console.log('[Trigger] Written to:', triggerFile);
+  
+  // Alternative: Could use cron wake, or sessions_send
+  // This is the "last mile" - however you want to signal Simbot
 }
 
 // ==========================================
@@ -131,14 +116,8 @@ async function handleTranscription(text, metadata) {
   console.log(`[Transcription] From ${metadata.device}: "${text}"`);
   
   if (matchesTrigger(text)) {
-    console.log('[Transcription] Trigger matched!');
-    
-    // Call LLM
-    const response = await llmAction(text);
-    console.log('[Transcription] Response:', response.substring(0, 80));
-    
-    // Display on device
-    await displayAction(response);
+    console.log('[Transcription] Trigger matched! Activating Simbot...');
+    await triggerSimbot(text, metadata);
   }
 }
 
