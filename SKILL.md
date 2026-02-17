@@ -1,76 +1,123 @@
 ---
 name: mentra-voice-client
-description: Local voice client for Mentra glasses - polls MCP for transcriptions and triggers conversations. Enables voice control of Simbot via smart glasses.
+description: Modular voice client for smart glasses - polls MCP for transcriptions and triggers conversations. Supports multiple transcription sources via adapters.
 license: MIT
 ---
 
-# Mentra Voice Client Skill
+# Mentra Voice Client
 
-A local client that polls your Mentra MCP server for transcriptions and triggers conversations with Simbot when voice patterns match.
+A modular local client that polls transcription sources and triggers conversations with Simbot when voice patterns match.
 
-## What It Does
+## Architecture
 
-1. Polls `glasses_get_transcriptions` from MCP every 2 seconds
-2. Checks if transcription matches trigger patterns
-3. Triggers Simbot when match found
+```
+Sources → Adapters → Filter → Actions → Output
+```
+
+- **Adapters**: Different transcription sources (Mentra, Websocket, etc.)
+- **Filter**: Pattern matching (triggers.txt)
+- **Actions**: LLM calls, display, notifications
 
 ## Quick Start
 
 ```bash
-# Install dependencies (none needed - uses Node.js built-ins)
-npm install
-
-# Run the client
+# Run with default (Mentra)
 node index.js
 
-# Or with custom settings
-MCP_TOKEN=your_token node index.js
+# List available adapters
+node index.js --list
 ```
 
 ## Configuration
 
 | Env Variable | Default | Description |
 |--------------|---------|-------------|
+| ADAPTER | mentra | Transcription source |
 | MCP_URL | https://mentra-mcp.onrender.com/mcp | MCP server URL |
-| MCP_TOKEN | hard-mountain-create-290111 | MCP auth token |
-| TRIGGERS_FILE | ./triggers.txt | Path to triggers |
-| POLL_INTERVAL | 2000 | Milliseconds between polls |
+| MCP_TOKEN | (from env) | MCP auth token |
+| TRIGGERS_FILE | ./triggers.txt | Trigger patterns |
+| POLL_INTERVAL | 2000 | Poll ms |
+| OPENROUTER_API_KEY | - | For LLM action |
+
+## Adapters
+
+### Mentra (default)
+Polls MCP server for glasses transcriptions.
+
+```bash
+node index.js --adapter=mentra
+```
+
+### Adding New Adapters
+
+Create `adapters/my-source.js`:
+
+```javascript
+class MyAdapter {
+  name = 'my-source';
+  
+  async start(onTranscription) {
+    // Listen for transcriptions
+    // Call onTranscription(text, metadata) when received
+  }
+  
+  async stop() {
+    // Cleanup
+  }
+  
+  async display(text) {
+    // Optional: display on device
+  }
+}
+
+module.exports = MyAdapter;
+```
+
+Then register in `index.js`:
+```javascript
+const ADAPTERS = {
+  mentra: MentraAdapter,
+  my-source: require('./adapters/my-source'),
+};
+```
 
 ## Trigger Patterns
 
-Edit `triggers.txt` to add/remove triggers:
+Edit `triggers.txt` - one pattern per line:
 
 ```
-simbot          # Any message with "simbot"
-hey simbot      # Direct address
-what time       # Quick queries
-weather         # Weather check
-?               # Any question
+simbot
+hey simbot
+what time
+weather
+?
 ```
 
-## Architecture
+## Actions
 
-```
-Glasses → MCP Server → mentra-voice-client → Simbot
-                (Render)      (local Pi)
-```
-
-## Integration with Simbot
-
-Currently this client logs matches and displays on glasses. To fully integrate with Simbot:
-
-1. Use `sessions_send` to send message to Simbot session
-2. Or write to a file that Simbot monitors
-3. Or trigger via cron wake event
+Currently implemented:
+- **LLM**: Calls qwen-2.5-7b-instruct via OpenRouter
+- **Display**: Shows response on glasses
 
 ## Files
 
-- `index.js` - Main client (no dependencies)
-- `triggers.txt` - Trigger patterns
-- `SKILL.md` - This file
+```
+mentra-voice-client/
+├── index.js           # Main entry (modular)
+├── triggers.txt       # Trigger patterns
+├── SKILL.md           # This file
+└── README.md          # Detailed docs
+```
 
-## Requirements
+## Run
 
-- Node.js 18+
-- Access to MCP server (local or remote)
-- MCP token for authentication
+```bash
+# Install deps (none required - uses Node.js built-ins)
+npm install
+
+# Run
+node index.js
+
+# Or with custom config
+MCP_TOKEN=xxx OPENROUTER_API_KEY=yyy node index.js
+```
