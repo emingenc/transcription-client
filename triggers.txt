@@ -1,0 +1,9 @@
+# Trigger patterns for voice conversation
+# One keyword per line - case-insensitive matching
+# Add your own triggers here
+
+simbot
+hey simbot
+what time
+weather
+?
