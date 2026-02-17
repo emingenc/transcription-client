@@ -1,7 +1,11 @@
 /**
- * Mentra Voice Client - Modular Architecture
+ * Transcription Client - Modular Architecture
  * 
  * Supports multiple transcription sources via adapters
+ * 
+ * Usage:
+ *   node index.js --adapter=mentra
+ *   node index.js --list
  */
 
 const fs = require('fs');
@@ -10,7 +14,7 @@ const path = require('path');
 // Config
 const CONFIG = {
   MCP_URL: process.env.MCP_URL || 'https://mentra-mcp.onrender.com/mcp',
-  MCP_TOKEN: process.env.MCP_TOKEN || process.env.MENTRA_MCP_TOKEN || 'hard-mountain-create-290111',
+  MCP_TOKEN: process.env.MCP_TOKEN || process.env.MENTRA_MCP_TOKEN,
   TRIGGERS_FILE: process.env.TRIGGERS_FILE || path.join(__dirname, 'triggers.txt'),
   POLL_INTERVAL: parseInt(process.env.POLL_INTERVAL || '2000', 10),
   ADAPTER: process.env.ADAPTER || 'mentra',
@@ -32,13 +36,13 @@ function loadTriggers() {
         .split('\n')
         .map(line => line.trim())
         .filter(line => line && !line.startsWith('#'));
-      console.log(`[Voice] Loaded ${triggerPatterns.length} triggers:`, triggerPatterns);
+      console.log(`[Transcription] Loaded ${triggerPatterns.length} triggers:`, triggerPatterns.join(', '));
     } else {
-      console.log('[Voice] No triggers.txt found, using defaults');
+      console.log('[Transcription] No triggers.txt, using defaults');
       triggerPatterns = ['simbot', 'hey simbot', 'what time', 'weather', '?'];
     }
   } catch (e) {
-    console.error('[Voice] Error loading triggers:', e.message);
+    console.error('[Transcription] Error loading triggers:', e.message);
     triggerPatterns = ['simbot'];
   }
 }
@@ -56,96 +60,8 @@ function matchesTrigger(text) {
 // ADAPTERS
 // ==========================================
 
-/**
- * Mentra MCP Adapter
- * Polls MCP server for transcriptions
- */
-class MentraAdapter {
-  name = 'mentra';
-  
-  async mcpRequest(toolName, args = {}) {
-    return new Promise((resolve, reject) => {
-      const url = new URL(CONFIG.MCP_URL);
-      const isHttps = url.protocol === 'https:';
-      const client = require(isHttps ? 'https' : 'http');
-
-      const postData = JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: { name: toolName, Arguments: args }
-      });
-
-      const options = {
-        hostname: url.hostname,
-        port: url.port || (isHttps ? 443 : 80),
-        path: url.pathname,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${CONFIG.MCP_TOKEN}`,
-          'Content-Length': Buffer.byteLength(postData)
-        }
-      };
-
-      const req = client.request(options, (res) => {
-        let data = '';
-        res.on('data', chunk => data += chunk);
-        res.on('end', () => {
-          try {
-            const json = JSON.parse(data);
-            resolve(json);
-          } catch (e) {
-            reject(e);
-          }
-        });
-      });
-
-      req.on('error', reject);
-      req.write(postData);
-      req.end();
-    });
-  }
-
-  async start(onTranscription) {
-    console.log('[Adapter:Mentra] Starting...');
-    this.interval = setInterval(async () => {
-      try {
-        const result = await this.mcpRequest('glasses_get_transcriptions');
-        const transcriptions = result.result?.[0]?.text || [];
-        
-        if (transcriptions && transcriptions.length > 0) {
-          const latest = transcriptions
-            .filter(t => t.isFinal)
-            .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))[0];
-          
-          if (latest && latest.text && latest.timestamp !== lastSeenTimestamp) {
-            lastSeenTimestamp = latest.timestamp;
-            onTranscription(latest.text, { source: 'mentra', timestamp: latest.timestamp });
-          }
-        }
-      } catch (e) {
-        console.error('[Adapter:Mentra] Error:', e.message);
-      }
-    }, CONFIG.POLL_INTERVAL);
-  }
-
-  async stop() {
-    if (this.interval) {
-      clearInterval(this.interval);
-      this.interval = null;
-    }
-  }
-
-  async display(text) {
-    const duration = Math.max(3000, text.length * 100);
-    await this.mcpRequest('glasses_display_text', { text, durationMs: duration });
-  }
-}
-
-// Adapter registry
 const ADAPTERS = {
-  mentra: MentraAdapter,
+  mentra: require('./adapters/mentra'),
   // Add more adapters here
 };
 
@@ -158,7 +74,12 @@ const ADAPTERS = {
  */
 async function displayAction(text) {
   if (currentAdapter && currentAdapter.display) {
-    await currentAdapter.display(text);
+    try {
+      await currentAdapter.display(text);
+      console.log('[Action:Display] Sent to device');
+    } catch (e) {
+      console.error('[Action:Display] Error:', e.message);
+    }
   }
 }
 
@@ -166,24 +87,30 @@ async function displayAction(text) {
  * LLM Action - call qwen
  */
 async function llmAction(prompt) {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    console.log('[Action:LLM] No OPENROUTER_API_KEY - skipping');
+    return 'Configure OPENROUTER_API_KEY for AI responses';
+  }
+  
   try {
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
+    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
       headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${process.env.OPENROUTER_API_KEY}`,
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: "qwen/qwen-2.5-7b-instruct",
-        messages: [{ role: "user", content: prompt }],
+        model: 'qwen/qwen-2.5-7b-instruct',
+        messages: [{ role: 'user', content: prompt }],
         max_tokens: 100,
       }),
     });
     const data = await response.json();
-    return data.choices?.[0]?.message?.content || "No response";
+    return data.choices?.[0]?.message?.content || 'No response';
   } catch (e) {
     console.error('[Action:LLM] Error:', e.message);
-    return "Error getting response";
+    return 'Error getting response';
   }
 }
 
@@ -194,23 +121,29 @@ async function llmAction(prompt) {
 /**
  * Handle incoming transcription
  */
+let lastProcessedText = '';
+
 async function handleTranscription(text, metadata) {
-  console.log('[Voice] Received:', text);
+  // Skip duplicates
+  if (text === lastProcessedText) return;
+  lastProcessedText = text;
+  
+  console.log(`[Transcription] From ${metadata.device}: "${text}"`);
   
   if (matchesTrigger(text)) {
-    console.log('[Voice] Trigger matched!');
+    console.log('[Transcription] Trigger matched!');
     
     // Call LLM
     const response = await llmAction(text);
-    console.log('[Voice] Response:', response.substring(0, 50));
+    console.log('[Transcription] Response:', response.substring(0, 80));
     
-    // Display on glasses
+    // Display on device
     await displayAction(response);
   }
 }
 
 /**
- * Start the voice client
+ * Start the client
  */
 async function start() {
   loadTriggers();
@@ -218,21 +151,27 @@ async function start() {
   // Get adapter
   const AdapterClass = ADAPTERS[CONFIG.ADAPTER];
   if (!AdapterClass) {
-    console.error(`[Voice] Unknown adapter: ${CONFIG.ADAPTER}`);
-    console.log('[Voice] Available adapters:', Object.keys(ADAPTERS).join(', '));
+    console.error(`[Transcription] Unknown adapter: ${CONFIG.ADAPTER}`);
+    console.log('[Transcription] Available:', Object.keys(ADAPTERS).join(', '));
     process.exit(1);
   }
   
-  currentAdapter = new AdapterClass();
+  // Create adapter instance with config
+  currentAdapter = new AdapterClass({
+    MCP_URL: CONFIG.MCP_URL,
+    MCP_TOKEN: CONFIG.MCP_TOKEN,
+    POLL_INTERVAL: CONFIG.POLL_INTERVAL,
+  });
   
-  console.log('[Voice] Starting Mentra Voice Client');
-  console.log('[Voice] Adapter:', CONFIG.ADAPTER);
-  console.log('[Voice] Poll interval:', CONFIG.POLL_INTERVAL, 'ms');
+  console.log('[Transcription] Starting Transcription Client');
+  console.log('[Transcription] Adapter:', CONFIG.ADAPTER);
+  console.log('[Transcription] Poll interval:', CONFIG.POLL_INTERVAL, 'ms');
+  console.log('[Transcription] Press Ctrl+C to stop');
   
   await currentAdapter.start(handleTranscription);
 }
 
-// Parse args
+// Parse CLI args
 const args = process.argv.slice(2);
 args.forEach(arg => {
   if (arg.startsWith('--adapter=')) CONFIG.ADAPTER = arg.split('=')[1];
@@ -241,6 +180,21 @@ args.forEach(arg => {
     console.log('Available adapters:', Object.keys(ADAPTERS).join(', '));
     process.exit(0);
   }
+  if (arg === '--help' || arg === '-h') {
+    console.log('Usage: node index.js [options]');
+    console.log('Options:');
+    console.log('  --adapter=<name>  Transcription source (default: mentra)');
+    console.log('  --poll=<ms>       Poll interval (default: 2000)');
+    console.log('  --list            List available adapters');
+    process.exit(0);
+  }
+});
+
+// Handle graceful shutdown
+process.on('SIGINT', async () => {
+  console.log('\n[Transcription] Shutting down...');
+  if (currentAdapter) await currentAdapter.stop();
+  process.exit(0);
 });
 
 start();

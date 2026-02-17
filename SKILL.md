@@ -1,22 +1,15 @@
----
-name: mentra-voice-client
-description: Modular voice client for smart glasses - polls MCP for transcriptions and triggers conversations. Supports multiple transcription sources via adapters.
-license: MIT
----
+# Transcription Client
 
-# Mentra Voice Client
+A generic modular client that listens to transcription devices and triggers actions when voice patterns match.
 
-A modular local client that polls transcription sources and triggers conversations with Simbot when voice patterns match.
+## Supported Devices
 
-## Architecture
-
-```
-Sources → Adapters → Filter → Actions → Output
-```
-
-- **Adapters**: Different transcription sources (Mentra, Websocket, etc.)
-- **Filter**: Pattern matching (triggers.txt)
-- **Actions**: LLM calls, display, notifications
+| Device | Adapter | Status |
+|--------|---------|--------|
+| Mentra Glasses | mentra | ✅ |
+| OMI Necklace | omi | 🔲 (contribute!) |
+| AirPods | - | 🔲 |
+| Whisper API | - | 🔲 |
 
 ## Quick Start
 
@@ -28,96 +21,58 @@ node index.js
 node index.js --list
 ```
 
+## Architecture
+
+```
+Device → Adapter → Filter (triggers.txt) → Actions → Output
+```
+
+- **Adapters**: Device-specific transcription sources
+- **Filter**: Pattern matching from triggers.txt
+- **Actions**: LLM calls, display, notifications
+
 ## Configuration
 
 | Env Variable | Default | Description |
 |--------------|---------|-------------|
 | ADAPTER | mentra | Transcription source |
-| MCP_URL | https://mentra-mcp.onrender.com/mcp | MCP server URL |
-| MCP_TOKEN | (from env) | MCP auth token |
+| MCP_URL | https://mentra-mcp.onrender.com/mcp | MCP server |
+| MCP_TOKEN | env | Auth token |
 | TRIGGERS_FILE | ./triggers.txt | Trigger patterns |
 | POLL_INTERVAL | 2000 | Poll ms |
-| OPENROUTER_API_KEY | - | For LLM action |
+| OPENROUTER_API_KEY | - | For LLM |
 
-## Adapters
+## Adding New Device
 
-### Mentra (default)
-Polls MCP server for glasses transcriptions.
-
-```bash
-node index.js --adapter=mentra
-```
-
-### Adding New Adapters
-
-Create `adapters/my-source.js`:
+Create adapter in `adapters/`:
 
 ```javascript
-class MyAdapter {
-  name = 'my-source';
+class MyDeviceAdapter {
+  name = 'my-device';
   
   async start(onTranscription) {
-    // Listen for transcriptions
-    // Call onTranscription(text, metadata) when received
+    // Listen and call onTranscription(text, metadata)
   }
   
-  async stop() {
-    // Cleanup
-  }
-  
-  async display(text) {
-    // Optional: display on device
-  }
+  async stop() {}
 }
-
-module.exports = MyAdapter;
 ```
 
-Then register in `index.js`:
-```javascript
-const ADAPTERS = {
-  mentra: MentraAdapter,
-  my-source: require('./adapters/my-source'),
-};
-```
-
-## Trigger Patterns
-
-Edit `triggers.txt` - one pattern per line:
-
-```
-simbot
-hey simbot
-what time
-weather
-?
-```
-
-## Actions
-
-Currently implemented:
-- **LLM**: Calls qwen-2.5-7b-instruct via OpenRouter
-- **Display**: Shows response on glasses
+Register in `index.js` → done!
 
 ## Files
 
 ```
-mentra-voice-client/
-├── index.js           # Main entry (modular)
+transcription-client/
+├── index.js           # Main (modular)
 ├── triggers.txt       # Trigger patterns
-├── SKILL.md           # This file
-└── README.md          # Detailed docs
+├── SKILL.md          # This file
+└── adapters/         # Device adapters (add new here)
 ```
 
 ## Run
 
 ```bash
-# Install deps (none required - uses Node.js built-ins)
-npm install
-
-# Run
+npm install  # No deps needed
 node index.js
-
-# Or with custom config
-MCP_TOKEN=xxx OPENROUTER_API_KEY=yyy node index.js
 ```
